@@ -15,7 +15,7 @@
 |------|---------------|-----|
 | 차변 합 = 대변 합 | 서비스 검증 + DB `DEFERRABLE` constraint trigger (커밋 시점 검사) | [002](docs/adr/002-balance-deferred-trigger.md) |
 | Append-only | DB 트리거가 entries `UPDATE`/`DELETE` 거부, 정정은 역분개로만 | [001](docs/adr/001-append-only-reversal.md) |
-| 락은 필요한 곳에만 | 잔액 컬럼이 없어 입력끼리 경합 없음. 채번은 시퀀스, 마감 경계와 이체 출금만 행 락 | [003](docs/adr/003-concurrency-lock-strategy.md) |
+| 락은 필요한 곳에만 | 자산 계정을 줄이는 전표만 계정 행 락 + 잔액 검사. 입금은 락 없음, 채번은 시퀀스, 마감 경계는 행 락 | [003](docs/adr/003-concurrency-lock-strategy.md) |
 | 잔액은 파생 데이터 | 일마감 스냅샷 + 이후 분개 증분 합산 | [004](docs/adr/004-balance-snapshot.md) |
 | 금액은 정수 | `BIGINT`/`long` 원 단위 양수, 방향은 `side` | [005](docs/adr/005-integer-amount.md) |
 

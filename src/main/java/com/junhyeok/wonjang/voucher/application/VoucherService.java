@@ -29,18 +29,21 @@ public class VoucherService {
     private final AccountRepository accountRepo;
     private final VoucherJdbcRepository voucherJdbc;
     private final ObjectMapper objectMapper;
+    private final WithdrawalGuard withdrawalGuard;
 
     public VoucherService(VoucherRepository voucherRepo,
                           EntryJdbcRepository entryRepo,
                           AccountRepository accountRepo,
                           VoucherJdbcRepository voucherJdbc,
-                          ObjectMapper objectMapper
+                          ObjectMapper objectMapper,
+                          WithdrawalGuard withdrawalGuard
                           ){
         this.voucherRepo = voucherRepo;
         this.entryRepo = entryRepo;
         this.accountRepo = accountRepo;
         this.voucherJdbc = voucherJdbc;
         this.objectMapper = objectMapper;
+        this.withdrawalGuard = withdrawalGuard;
     }
 
     // F7 멱등성: 같은 키·같은 본문이면 첫 응답 재반환 (AC-22), 다른 본문이면 422 (AC-23).
@@ -64,7 +67,18 @@ public class VoucherService {
         // 2. accountCode -> Account (NotFound,Inactive 던짐)
         List<EntryJdbcRepository.NewEntry> rows = buildEntryRows(req.entries());
 
-        // 3. voucher INSERT. 위 조회 뒤에 같은 키가 먼저 커밋됐으면 empty → 그 전표를 반환
+        // 3. 잔액이 줄어드는 자산 계정을 잠그고 잔액 검사.
+        //    락을 기다리는 사이 같은 키가 먼저 처리됐으면, 줄어든 잔액으로 거절하지 않고 첫 응답을 반환한다.
+        List<WithdrawalGuard.Withdrawal> withdrawals = withdrawalGuard.lock(rows);
+        if (!withdrawals.isEmpty()) {
+            first = findFirstResponse(req, idempotencyKey);
+            if (first.isPresent()) {
+                return first.get();
+            }
+            withdrawalGuard.requireBalance(withdrawals, req.voucherDate());
+        }
+
+        // 4. voucher INSERT. 위 조회 뒤에 같은 키가 먼저 커밋됐으면 empty → 그 전표를 반환
         String placeholder = "TMP-" +java.util.UUID.randomUUID().toString().substring(0, 8);
         Optional<Long> inserted = voucherJdbc.insertUnlessKeyExists(new VoucherJdbcRepository.NewVoucher(
                 placeholder, req.voucherDate(), req.description(), idempotencyKey, requestHash, userId));
@@ -73,19 +87,18 @@ public class VoucherService {
         }
         long voucherId = inserted.get();
 
-        // 4. voucher_no 조립 + UPDATE
+        // 5. voucher_no 조립 + UPDATE
         String voucherNo = "V-" + req.voucherDate().format(YMD) + "-" + String.format("%06d", voucherId);
         voucherJdbc.updateVoucherNo(voucherId, voucherNo);
 
-        // 5. entries batch INSERT
+        // 6. entries batch INSERT
         entryRepo.insertAll(voucherId, rows);
 
         return new VoucherResponse(voucherId, voucherNo, req.voucherDate(), debit, credit);
     }
 
     // 이 키로 이미 만든 전표의 응답. 키가 없거나 처음 보는 키면 empty, 다른 본문에 쓴 키면 422.
-    @Transactional(readOnly = true)
-    public Optional<VoucherResponse> findFirstResponse(CreateVoucherRequest req, String idempotencyKey) {
+    private Optional<VoucherResponse> findFirstResponse(CreateVoucherRequest req, String idempotencyKey) {
         if (idempotencyKey == null) {
             return Optional.empty();
         }
@@ -102,6 +115,7 @@ public class VoucherService {
     //   4) 원본 entries 를 side 반전해서 새 전표에 복사                   AC-13
     //   5) 새 전표의 reverses_voucher_id 로 원본 id 세팅                   AC-14
     //   6) voucher_no 는 생성과 동일 패턴 "V-yyyyMMdd-NNNNNN"
+    //   7) 역분개로 자산 계정 잔액이 음수가 되면 422 (InsufficientBalanceException) — 이미 쓴 입금은 못 되돌린다
     @Transactional
     public VoucherResponse reverse(long originalId, ReverseVoucherRequest req, String userId) {
         Voucher original = voucherRepo.findById(originalId)
@@ -111,11 +125,25 @@ public class VoucherService {
             throw new CannotReverseReversalException(originalId, original.getReversesVoucherId());
         }
 
+        // 원본 entries 를 side 반전. 락은 "이미 역분개됐나" 확인보다 먼저 —
+        // 동시 역분개 두 건 중 늦은 쪽이 잔액 부족이 아니라 ALREADY_REVERSED 를 받는다.
+        List<EntryJdbcRepository.NewEntry> originals = entryRepo.findByVoucherId(originalId);
+        List<EntryJdbcRepository.NewEntry> reversed = new ArrayList<>(originals.size());
+        long debit = 0, credit = 0;
+        for (EntryJdbcRepository.NewEntry e : originals) {
+            EntrySide flipped = e.side() == EntrySide.DEBIT ? EntrySide.CREDIT : EntrySide.DEBIT;
+            reversed.add(new EntryJdbcRepository.NewEntry(e.accountId(), flipped, e.amount(), e.lineNo()));
+            if (flipped == EntrySide.DEBIT) debit += e.amount(); else credit += e.amount();
+        }
+        List<WithdrawalGuard.Withdrawal> withdrawals = withdrawalGuard.lock(reversed);
+
         voucherRepo.findByReversesVoucherId(originalId).ifPresent(existing -> {
             throw new AlreadyReversedException(originalId, existing.getId());
         });
 
         LocalDate reverseDate = req.reverseDate() != null ? req.reverseDate() : LocalDate.now();
+        withdrawalGuard.requireBalance(withdrawals, reverseDate);
+
         String description = req.description() != null
                 ? req.description()
                 : "Reversal of " + original.getVoucherNo();
@@ -129,15 +157,7 @@ public class VoucherService {
         String voucherNo = "V-" + reverseDate.format(YMD) + "-" + String.format("%06d", saved.getId());
         voucherJdbc.updateVoucherNo(saved.getId(), voucherNo);
 
-        // 2) 원본 entries → side 반전해서 새 전표에 batch INSERT
-        List<EntryJdbcRepository.NewEntry> originals = entryRepo.findByVoucherId(originalId);
-        List<EntryJdbcRepository.NewEntry> reversed = new ArrayList<>(originals.size());
-        long debit = 0, credit = 0;
-        for (EntryJdbcRepository.NewEntry e : originals) {
-            EntrySide flipped = e.side() == EntrySide.DEBIT ? EntrySide.CREDIT : EntrySide.DEBIT;
-            reversed.add(new EntryJdbcRepository.NewEntry(e.accountId(), flipped, e.amount(), e.lineNo()));
-            if (flipped == EntrySide.DEBIT) debit += e.amount(); else credit += e.amount();
-        }
+        // 2) 반전한 entries 를 새 전표에 batch INSERT
         entryRepo.insertAll(saved.getId(), reversed);
 
         return VoucherResponse.from(saved, voucherNo, debit, credit);
