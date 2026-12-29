@@ -12,6 +12,9 @@
     properties:
       hibernate:
         dialect: org.hibernate.dialect.PostgreSQLDialect
+  jackson:
+    deserialization:
+      accept-float-as-int: false   # 소수 금액을 잘라 받지 않고 거부 (ADR-005)
   flyway:
     enabled: true
     locations: classpath:db/migration
