@@ -15,12 +15,14 @@ public class VoucherController {
         this.voucherService = voucherService;
     }
 
+    // F7: Idempotency-Key 는 선택. 재전송도 첫 응답과 똑같이 201 로 답한다.
     @PostMapping
     @ResponseStatus(HttpStatus.CREATED)
     public VoucherResponse create(
             @RequestHeader("X-User-Id") String userId,
+            @RequestHeader(value = "Idempotency-Key", required = false) String idempotencyKey,
             @RequestBody @Valid CreateVoucherRequest request) {
-        return voucherService.create(request, userId);
+        return voucherService.create(request, userId, idempotencyKey);
     }
 
     // F4 역분개. body 는 선택 — 둘 다 null 가능 (reverseDate=오늘, description 자동).
