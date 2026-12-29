@@ -100,6 +100,27 @@ class VoucherApiTest {
         assertThat(res.getStatusCode()).isEqualTo(HttpStatus.UNPROCESSABLE_ENTITY);
     }
 
+    // ADR-005: 소수는 잘라서 저장하지 않고 거부한다.
+    @Test
+    @DisplayName(AC.AC_08 + " — 소수 금액도 거부")
+    void ac08_decimalAmount_rejectedWith422() {
+        HttpHeaders headers = new HttpHeaders();
+        headers.set("X-User-Id", "test-user");
+        headers.setContentType(MediaType.APPLICATION_JSON);
+        String body = """
+                {"voucherDate":"2026-10-23","entries":[
+                  {"accountCode":"1101","side":"DEBIT","amount":100.5},
+                  {"accountCode":"4001","side":"CREDIT","amount":100.5}]}
+                """;
+
+        ResponseEntity<String> res = restTemplate.exchange(
+                "/api/vouchers", HttpMethod.POST, new HttpEntity<>(body, headers), String.class);
+
+        assertThat(res.getStatusCode()).isEqualTo(HttpStatus.UNPROCESSABLE_ENTITY);
+        assertThat(res.getBody()).contains("INVALID_AMOUNT");
+        assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM vouchers", Integer.class)).isZero();
+    }
+
     @Test
     @DisplayName(AC.AC_09)
     void ac09_inactiveAccount_rejectedWith422() {
