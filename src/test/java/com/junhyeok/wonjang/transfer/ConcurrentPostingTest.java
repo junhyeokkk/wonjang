@@ -106,12 +106,55 @@ class ConcurrentPostingTest {
         assertLedgerIntact(1);
     }
 
+    // 한 전표가 두 계좌를 같이 줄이고, 분개 순서는 번갈아 뒤집는다. 여기에 양방향 이체를 섞는다.
+    // 계정을 분개 순서대로 잠그면 교착이 나는 조합이다.
+    @RepeatedTest(10)
+    @DisplayName("두 계좌를 줄이는 전표 + 양방향 이체 동시 100건 — 교착 없이 전부 성공")
+    void posting_multiAccountWithdrawals_noDeadlock() throws Exception {
+        List<HttpStatusCode> statuses = runConcurrently(i -> switch (i % 4) {
+            case 0 -> post("/api/vouchers", splitWithdrawal("1101", "1102", 1_000));
+            case 1 -> post("/api/vouchers", splitWithdrawal("1102", "1101", 1_000));
+            case 2 -> post("/api/transfers/internal", transfer("1101", "1102", 1_000));
+            default -> post("/api/transfers/internal", transfer("1102", "1101", 1_000));
+        });
+
+        assertThat(statuses).hasSize(THREADS).containsOnly(HttpStatus.CREATED);
+        assertThat(balance(accountA)).isEqualTo(OPENING - 50 * 1_000);
+        assertThat(balance(accountB)).isEqualTo(OPENING - 50 * 1_000);
+        assertLedgerIntact(THREADS, 50);
+    }
+
+    // 같은 잔액을 전표, 이체, 입금 역분개가 동시에 노린다. 어느 경로가 이기든 잔액은 음수가 되지 않는다.
+    @RepeatedTest(10)
+    @DisplayName("전표·이체·역분개 동시 출금 — 잔액을 넘지 않는다")
+    void posting_mixedWithdrawals_neverOverdraw() throws Exception {
+        long amount = OPENING / 50;     // 50건 치 잔액. 역분개(전표 1)는 잔액 전부가 필요하다
+        List<HttpStatusCode> statuses = runConcurrently(i -> switch (i % 10) {
+            case 0 -> post("/api/vouchers/1/reverse", "{\"reverseDate\":\"2026-12-28\"}");
+            case 1, 2, 3, 4 -> post("/api/vouchers", voucher("3001", "1101", amount));
+            default -> post("/api/transfers/internal", transfer("1101", "1102", amount));
+        });
+
+        int created = (int) statuses.stream().filter(HttpStatus.CREATED::equals).count();
+        assertThat(statuses).allMatch(s -> s.is2xxSuccessful() || s.equals(HttpStatus.UNPROCESSABLE_ENTITY)
+                || s.equals(HttpStatus.CONFLICT));      // 409: 역분개가 이긴 뒤의 나머지 역분개
+        assertThat(created).isIn(1, 50);                // 역분개 1건이 다 가져가거나, 출금 50건이 나눠 갖거나
+        assertThat(balance(accountA)).isZero();
+        assertLedgerIntact(created);
+    }
+
     private void assertLedgerIntact(int postedVouchers) {
+        assertLedgerIntact(postedVouchers, 0);
+    }
+
+    // threeLineVouchers: 분개가 3줄인 전표 수 (나머지는 2줄)
+    private void assertLedgerIntact(int postedVouchers, int threeLineVouchers) {
         int expectedVouchers = postedVouchers + 2;
         assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM vouchers", Integer.class)).isEqualTo(expectedVouchers);
         assertThat(jdbc.queryForObject("SELECT COUNT(DISTINCT voucher_no) FROM vouchers", Integer.class))
                 .isEqualTo(expectedVouchers);
-        assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM entries", Integer.class)).isEqualTo(expectedVouchers * 2);
+        assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM entries", Integer.class))
+                .isEqualTo(expectedVouchers * 2 + threeLineVouchers);
 
         TrialBalanceResponse trial = restTemplate.getForObject(
                 "/api/trial-balance?asOf=2026-12-31", TrialBalanceResponse.class);
@@ -167,6 +210,16 @@ class ConcurrentPostingTest {
                   {"accountCode":"%s","side":"DEBIT","amount":%d},
                   {"accountCode":"%s","side":"CREDIT","amount":%d}]}
                 """.formatted(debitCode, amount, creditCode, amount);
+    }
+
+    // 두 계좌에서 amount 씩 빼는 전표
+    private static String splitWithdrawal(String firstCode, String secondCode, long amount) {
+        return """
+                {"voucherDate":"2026-12-28","entries":[
+                  {"accountCode":"%s","side":"CREDIT","amount":%d},
+                  {"accountCode":"%s","side":"CREDIT","amount":%d},
+                  {"accountCode":"3001","side":"DEBIT","amount":%d}]}
+                """.formatted(firstCode, amount, secondCode, amount, 2 * amount);
     }
 
     private static String transfer(String from, String to, long amount) {

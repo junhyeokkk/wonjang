@@ -32,6 +32,7 @@ AC 번호의 정본은 Notion「02 요구사항(AC)」.
 - 서비스 레벨 검증 + DB deferred trigger 양쪽에서 균형 강제 ([ADR-002](adr/002-balance-deferred-trigger.md))
 - 분개 INSERT는 `JdbcTemplate` (JPA save와 deferred trigger 타이밍 안 맞음 — CLAUDE.md 규칙)
 - 금액은 양의 정수(`long`), 방향은 `side`(DEBIT/CREDIT) ([ADR-005](adr/005-integer-amount.md))
+- 자산 계정 잔액이 음수가 되는 전표는 422 `INSUFFICIENT_BALANCE` ([ADR-003](adr/003-concurrency-lock-strategy.md))
 
 ### F3 — 원장·잔액 (Ledger / Balance)
 계정 하나의 분개를 시간순으로 모은 것 + 누적 잔액.
@@ -43,6 +44,7 @@ AC 번호의 정본은 Notion「02 요구사항(AC)」.
 원본은 그대로, 차변↔대변 반전한 새 전표를 추가해 정정.
 - `POST /api/vouchers/{id}/reverse`
 - 원본 수정·삭제 금지 ([ADR-001](adr/001-append-only-reversal.md))
+- 이미 쓴 입금은 역분개도 422 `INSUFFICIENT_BALANCE`. 정정 방법은 [ADR-003](adr/003-concurrency-lock-strategy.md)
 
 ### F5 — 시산표 (Trial Balance)
 기준일까지 전 계정의 차변 합·대변 합 목록. 총합이 같아야 함.
@@ -64,7 +66,7 @@ AC 번호의 정본은 Notion「02 요구사항(AC)」.
 - `POST /api/transfers/internal` — `transferDate`, `fromAccountCode`, `toAccountCode`, `amount`, `description`(선택)
 - 응답과 `Idempotency-Key` 규칙은 `POST /api/vouchers` 와 같다
 - 같은 계좌이거나 자산(ASSET) 계정이 아니면 422 `INVALID_TRANSFER_ACCOUNT`
-- 출금 계좌 잔액이 모자라면 422 `INSUFFICIENT_BALANCE`. 출금 계정 행만 락 ([ADR-003](adr/003-concurrency-lock-strategy.md))
+- 출금 계좌 잔액이 모자라면 422 `INSUFFICIENT_BALANCE`. 전표 입력·역분개와 같은 검사 ([ADR-003](adr/003-concurrency-lock-strategy.md))
 
 ---
 
