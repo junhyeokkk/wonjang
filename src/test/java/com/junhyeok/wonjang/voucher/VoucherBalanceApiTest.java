@@ -31,12 +31,12 @@ class VoucherBalanceApiTest {
     @BeforeEach
     void setUp() {
         jdbc.execute("TRUNCATE entries, vouchers, accounts RESTART IDENTITY CASCADE");
-        accountRepository.save(new Account("1101", "국민은행", AccountType.ASSET));
-        accountRepository.save(new Account("1102", "신한은행", AccountType.ASSET));
-        accountRepository.save(new Account("2101", "차입금", AccountType.LIABILITY));
-        accountRepository.save(new Account("4001", "매출", AccountType.REVENUE));
-        accountRepository.save(new Account("4002", "이자수익", AccountType.REVENUE));
-        accountRepository.save(new Account("5001", "식비", AccountType.EXPENSE));
+        accountRepository.save(new Account("1101", "국민은행", AccountType.ASSET, "test-user"));
+        accountRepository.save(new Account("1102", "신한은행", AccountType.ASSET, "test-user"));
+        accountRepository.save(new Account("2101", "차입금", AccountType.LIABILITY, "test-user"));
+        accountRepository.save(new Account("4001", "매출", AccountType.REVENUE, "test-user"));
+        accountRepository.save(new Account("4002", "이자수익", AccountType.REVENUE, "test-user"));
+        accountRepository.save(new Account("5001", "식비", AccountType.EXPENSE, "test-user"));
     }
 
     @Test

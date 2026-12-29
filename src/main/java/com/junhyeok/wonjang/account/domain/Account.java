@@ -32,6 +32,17 @@ public class Account {
     @Column(nullable = false, updatable = false)
     private OffsetDateTime createdAt;
 
+    // AC-26: 등록·비활성화 요청자(X-User-Id)
+    @Column(name = "created_by", nullable = false, length = 50, updatable = false)
+    private String createdBy;
+
+    // 활성 계정이면 null
+    @Column(name = "deactivated_by", length = 50)
+    private String deactivatedBy;
+
+    @Column(name = "deactivated_at")
+    private OffsetDateTime deactivatedAt;
+
     // INSERT 직전에 JPA가 자동 호출 — 생성자에서 직접 세팅할 필요 없음
     @PrePersist
     void prePersist() {
@@ -41,15 +52,22 @@ public class Account {
     // JPA가 내부적으로 객체를 만들 때 사용. 외부에서 직접 생성하면 안 되므로 protected
     protected Account() {}
 
-    public Account(String code, String name, AccountType type) {
+    public Account(String code, String name, AccountType type, String createdBy) {
         this.code = code;
         this.name = name;
         this.type = type;
+        this.createdBy = createdBy;
     }
 
     // 삭제 대신 비활성화 — 원장 데이터는 지우지 않는다
-    public void deactivate() {
+    // 이미 비활성이면 그대로 둔다 — 처음 비활성화한 사람과 시각을 덮어쓰지 않는다
+    public void deactivate(String userId) {
+        if (!active) {
+            return;
+        }
         this.active = false;
+        this.deactivatedBy = userId;
+        this.deactivatedAt = OffsetDateTime.now();
     }
 
     public Long getId() { return id; }
@@ -58,4 +76,7 @@ public class Account {
     public AccountType getType() { return type; }
     public boolean isActive() { return active; }
     public OffsetDateTime getCreatedAt() { return createdAt; }
+    public String getCreatedBy() { return createdBy; }
+    public String getDeactivatedBy() { return deactivatedBy; }
+    public OffsetDateTime getDeactivatedAt() { return deactivatedAt; }
 }

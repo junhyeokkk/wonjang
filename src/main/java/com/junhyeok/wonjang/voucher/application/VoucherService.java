@@ -97,6 +97,12 @@ public class VoucherService {
         return new VoucherResponse(voucherId, voucherNo, req.voucherDate(), debit, credit);
     }
 
+    @Transactional(readOnly = true)
+    public VoucherDetailResponse getVoucher(long id) {
+        Voucher voucher = voucherRepo.findById(id).orElseThrow(() -> new VoucherNotFoundException(id));
+        return VoucherDetailResponse.from(voucher, entryRepo.findDetailsByVoucherId(id));
+    }
+
     // 이 키로 이미 만든 전표의 응답. 키가 없거나 처음 보는 키면 empty, 다른 본문에 쓴 키면 422.
     private Optional<VoucherResponse> findFirstResponse(CreateVoucherRequest req, String idempotencyKey) {
         if (idempotencyKey == null) {

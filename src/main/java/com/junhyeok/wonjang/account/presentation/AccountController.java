@@ -25,8 +25,10 @@ public class AccountController {
     // @Valid: CreateAccountRequest의 @NotBlank 등 어노테이션 검증 실행
     @PostMapping
     @ResponseStatus(HttpStatus.CREATED)
-    public AccountResponse createAccount(@RequestBody @Valid CreateAccountRequest request) {
-        return accountService.createAccount(request);
+    public AccountResponse createAccount(
+            @RequestHeader("X-User-Id") String userId,
+            @RequestBody @Valid CreateAccountRequest request) {
+        return accountService.createAccount(request, userId);
     }
 
     // GET /api/accounts — 전체 목록
@@ -38,7 +40,9 @@ public class AccountController {
     // PATCH /api/accounts/{id}/deactivate — 비활성화
     // @PathVariable: URL의 {id} 부분을 파라미터로 바인딩
     @PatchMapping("/{id}/deactivate")
-    public AccountResponse deactivateAccount(@PathVariable Long id) {
-        return accountService.deactivateAccount(id);
+    public AccountResponse deactivateAccount(
+            @PathVariable Long id,
+            @RequestHeader("X-User-Id") String userId) {
+        return accountService.deactivateAccount(id, userId);
     }
 }

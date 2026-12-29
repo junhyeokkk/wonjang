@@ -39,8 +39,8 @@ class LedgerApiTest {
     void setUp() {
         jdbc.execute("TRUNCATE entries, vouchers, accounts RESTART IDENTITY CASCADE");
 
-        Account cash  = accountRepository.save(new Account("1101", "현금", AccountType.ASSET));
-        Account sales = accountRepository.save(new Account("4001", "매출", AccountType.REVENUE));
+        Account cash  = accountRepository.save(new Account("1101", "현금", AccountType.ASSET, "test-user"));
+        Account sales = accountRepository.save(new Account("4001", "매출", AccountType.REVENUE, "test-user"));
         cashAccountId = cash.getId();
         salesAccountId = sales.getId();
     }
@@ -129,9 +129,9 @@ class LedgerApiTest {
     @Test
     @DisplayName(AC.AC_12 + " — LIABILITY/EQUITY/EXPENSE 커버")
     void ac12_balanceSign_allAccountTypes() {
-        Long loanId    = accountRepository.save(new Account("2101", "차입금", AccountType.LIABILITY)).getId();
-        Long capitalId = accountRepository.save(new Account("3101", "자본금", AccountType.EQUITY)).getId();
-        Long rentId    = accountRepository.save(new Account("5101", "임차료", AccountType.EXPENSE)).getId();
+        Long loanId    = accountRepository.save(new Account("2101", "차입금", AccountType.LIABILITY, "test-user")).getId();
+        Long capitalId = accountRepository.save(new Account("3101", "자본금", AccountType.EQUITY, "test-user")).getId();
+        Long rentId    = accountRepository.save(new Account("5101", "임차료", AccountType.EXPENSE, "test-user")).getId();
 
         postPair(LocalDate.of(2026, 10, 10), "자본투입", "1101", "3101", 100_000L);
         postPair(LocalDate.of(2026, 10, 11), "차입",     "1101", "2101",  50_000L);

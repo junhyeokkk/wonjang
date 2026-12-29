@@ -44,6 +44,26 @@ public class EntryJdbcRepository {
         ), voucherId);
     }
 
+    // 전표 조회용. 계정 코드·이름까지 붙여 line_no 순.
+    public List<EntryDetail> findDetailsByVoucherId(long voucherId) {
+        String sql = """
+                    SELECT e.line_no, a.code, a.name, e.side, e.amount
+                    FROM entries e
+                    JOIN accounts a ON a.id = e.account_id
+                    WHERE e.voucher_id = ?
+                    ORDER BY e.line_no
+                """;
+        return jdbc.query(sql, (rs, i) -> new EntryDetail(
+                rs.getShort("line_no"),
+                rs.getString("code"),
+                rs.getString("name"),
+                EntrySide.valueOf(rs.getString("side")),
+                rs.getLong("amount")
+        ), voucherId);
+    }
+
+    public record EntryDetail(short lineNo, String accountCode, String accountName, EntrySide side, long amount) {}
+
     public record NewEntry(long accountId, EntrySide side, long amount, short lineNo) {}
 }
 
