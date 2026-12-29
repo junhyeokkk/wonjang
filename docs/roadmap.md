@@ -55,7 +55,8 @@ AC 번호의 정본은 Notion「02 요구사항(AC)」.
 
 ### F7 — 멱등성 키 (Idempotency Key)
 같은 `Idempotency-Key` 헤더의 요청이 여러 번 와도 전표는 하나만 생성.
-- `POST /api/vouchers` 요청에 `Idempotency-Key: <uuid>` 필수
+- `POST /api/vouchers` 요청에 `Idempotency-Key: <uuid>` 선택(권장), 최대 64자
+- 같은 키·같은 본문 → 첫 응답 그대로 (201), 같은 키·다른 본문 → 422 `IDEMPOTENCY_CONFLICT`
 - 동시 요청 100개 → 전표 1개만 생성되는 동시성 테스트 필수
 
 ---

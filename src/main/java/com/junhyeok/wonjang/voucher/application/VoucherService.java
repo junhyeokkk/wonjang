@@ -1,5 +1,7 @@
 package com.junhyeok.wonjang.voucher.application;
 
+import com.fasterxml.jackson.core.JsonProcessingException;
+import com.fasterxml.jackson.databind.ObjectMapper;
 import com.junhyeok.wonjang.account.domain.Account;
 import com.junhyeok.wonjang.account.domain.AccountNotFoundException;
 import com.junhyeok.wonjang.account.domain.AccountRepository;
@@ -7,34 +9,57 @@ import com.junhyeok.wonjang.voucher.domain.*;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
+import java.security.MessageDigest;
+import java.security.NoSuchAlgorithmException;
 import java.time.LocalDate;
 import java.time.format.DateTimeFormatter;
 import java.util.ArrayList;
+import java.util.HexFormat;
 import java.util.List;
+import java.util.Optional;
 
 @Service
 public class VoucherService {
 
     private static final DateTimeFormatter YMD = DateTimeFormatter.ofPattern("yyyyMMdd");
+    private static final int MAX_IDEMPOTENCY_KEY_LENGTH = 64;   // vouchers.idempotency_key VARCHAR(64)
 
     private final VoucherRepository voucherRepo;
     private final EntryJdbcRepository entryRepo;
     private final AccountRepository accountRepo;
     private final VoucherJdbcRepository voucherJdbc;
+    private final ObjectMapper objectMapper;
 
     public VoucherService(VoucherRepository voucherRepo,
                           EntryJdbcRepository entryRepo,
                           AccountRepository accountRepo,
-                          VoucherJdbcRepository voucherJdbc
+                          VoucherJdbcRepository voucherJdbc,
+                          ObjectMapper objectMapper
                           ){
         this.voucherRepo = voucherRepo;
         this.entryRepo = entryRepo;
         this.accountRepo = accountRepo;
         this.voucherJdbc = voucherJdbc;
+        this.objectMapper = objectMapper;
     }
 
+    // F7 멱등성: 같은 키·같은 본문이면 첫 응답 재반환 (AC-22), 다른 본문이면 422 (AC-23).
+    // 실패한 요청은 롤백돼 키가 남지 않으므로 같은 키로 다시 시도할 수 있다.
     @Transactional
-    public VoucherResponse create(CreateVoucherRequest req, String userId) {
+    public VoucherResponse create(CreateVoucherRequest req, String userId, String idempotencyKey) {
+        // 0. 이미 처리한 키면 검증 없이 첫 응답 반환 — 그 사이 계정이 비활성화돼도 결과가 같아야 한다
+        String requestHash = null;
+        if (idempotencyKey != null) {
+            if (idempotencyKey.isBlank() || idempotencyKey.length() > MAX_IDEMPOTENCY_KEY_LENGTH) {
+                throw new InvalidIdempotencyKeyException(MAX_IDEMPOTENCY_KEY_LENGTH);
+            }
+            requestHash = hash(req);
+            Optional<VoucherResponse> first = replay(idempotencyKey, requestHash);
+            if (first.isPresent()) {
+                return first.get();
+            }
+        }
+
         // 1. 균형 사전 검증
         long debit = sumBySide(req.entries(), EntrySide.DEBIT);
         long credit = sumBySide(req.entries(), EntrySide.CREDIT);
@@ -45,21 +70,23 @@ public class VoucherService {
         // 2. accountCode -> Account (NotFound,Inactive 던짐)
         List<EntryJdbcRepository.NewEntry> rows = buildEntryRows(req.entries());
 
-        // 3. voucher INSERT
+        // 3. voucher INSERT. 위 조회 뒤에 같은 키가 먼저 커밋됐으면 empty → 그 전표를 반환
         String placeholder = "TMP-" +java.util.UUID.randomUUID().toString().substring(0, 8);
-        Voucher voucher = new Voucher(placeholder, req.voucherDate(), req.description(), null, userId);
-        Voucher saved = voucherRepo.save(voucher);
-
-        voucherRepo.flush();
+        Optional<Long> inserted = voucherJdbc.insertUnlessKeyExists(new VoucherJdbcRepository.NewVoucher(
+                placeholder, req.voucherDate(), req.description(), idempotencyKey, requestHash, userId));
+        if (inserted.isEmpty()) {
+            return replay(idempotencyKey, requestHash).orElseThrow();
+        }
+        long voucherId = inserted.get();
 
         // 4. voucher_no 조립 + UPDATE
-        String voucherNo = "V-" + req.voucherDate().format(YMD) + "-" + String.format("%06d", saved.getId());
-        voucherJdbc.updateVoucherNo(saved.getId(), voucherNo);
+        String voucherNo = "V-" + req.voucherDate().format(YMD) + "-" + String.format("%06d", voucherId);
+        voucherJdbc.updateVoucherNo(voucherId, voucherNo);
 
         // 5. entries batch INSERT
-        entryRepo.insertAll(saved.getId(), rows);
+        entryRepo.insertAll(voucherId, rows);
 
-        return VoucherResponse.from(voucher, voucherNo, debit, credit);
+        return new VoucherResponse(voucherId, voucherNo, req.voucherDate(), debit, credit);
     }
 
     // F4 역분개:
@@ -108,6 +135,25 @@ public class VoucherService {
         entryRepo.insertAll(saved.getId(), reversed);
 
         return VoucherResponse.from(saved, voucherNo, debit, credit);
+    }
+
+    private Optional<VoucherResponse> replay(String idempotencyKey, String requestHash) {
+        return voucherJdbc.findByIdempotencyKey(idempotencyKey).map(v -> {
+            if (!requestHash.equals(v.requestHash())) {
+                throw new IdempotencyConflictException(idempotencyKey);
+            }
+            return new VoucherResponse(v.id(), v.voucherNo(), v.voucherDate(), v.debitTotal(), v.creditTotal());
+        });
+    }
+
+    // 파싱된 요청을 해시한다. 공백·필드 순서만 다른 본문은 같은 요청으로 본다.
+    private String hash(CreateVoucherRequest req) {
+        try {
+            byte[] digest = MessageDigest.getInstance("SHA-256").digest(objectMapper.writeValueAsBytes(req));
+            return HexFormat.of().formatHex(digest);
+        } catch (JsonProcessingException | NoSuchAlgorithmException e) {
+            throw new IllegalStateException(e);
+        }
     }
 
     private long sumBySide(List<EntryLine> entries, EntrySide side) {
