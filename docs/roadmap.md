@@ -59,6 +59,13 @@ AC 번호의 정본은 Notion「02 요구사항(AC)」.
 - 같은 키·같은 본문 → 첫 응답 그대로 (201), 같은 키·다른 본문 → 422 `IDEMPOTENCY_CONFLICT`
 - 동시 요청 100개 → 전표 1개만 생성되는 동시성 테스트 필수
 
+### F8 — 내부 이체 (Internal Transfer)
+두 계좌 간 이동 = 전표 1건 (입금 계좌 DEBIT + 출금 계좌 CREDIT).
+- `POST /api/transfers/internal` — `transferDate`, `fromAccountCode`, `toAccountCode`, `amount`, `description`(선택)
+- 응답과 `Idempotency-Key` 규칙은 `POST /api/vouchers` 와 같다
+- 같은 계좌이거나 자산(ASSET) 계정이 아니면 422 `INVALID_TRANSFER_ACCOUNT`
+- 계정 락 없음, 잔액 부족은 검사하지 않음 ([ADR-003](adr/003-concurrency-lock-strategy.md))
+
 ---
 
 ## 작업 순서 원칙
