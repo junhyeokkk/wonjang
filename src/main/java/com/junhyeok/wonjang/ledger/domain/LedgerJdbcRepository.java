@@ -79,6 +79,25 @@ public class LedgerJdbcRepository {
         );
     }
 
+    // from 부터 그 뒤 모든 날짜의 일말 (차변 합 - 대변 합) 중 최솟값.
+    // from 날짜로 이만큼까지 빼도 이후 어느 날의 잔액도 음수가 되지 않는다.
+    public long minDebitMinusCreditFrom(long accountId, LocalDate from) {
+        String sql = """
+           SELECT MIN(running) FROM (
+             SELECT SUM(delta) OVER (ORDER BY day) AS running
+             FROM (
+               SELECT CAST(? AS DATE) AS day, 0 AS delta
+               UNION ALL
+               SELECT GREATEST(v.voucher_date, CAST(? AS DATE)),
+                      CASE WHEN e.side='DEBIT' THEN e.amount ELSE -e.amount END
+               FROM entries e JOIN vouchers v ON v.id = e.voucher_id
+               WHERE e.account_id = ?
+             ) deltas
+           ) balances
+           """;
+        return jdbc.queryForObject(sql, Long.class, from, from, accountId);
+    }
+
     // asOf 까지 쌓인 (차변 합 - 대변 합) 부호 보정은 서비스에서
     // asOf == null 이면 전 기간 합산
     public long sumDebitMinusCreditAsOf(long accountId, LocalDate asOf) {

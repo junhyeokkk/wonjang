@@ -48,17 +48,11 @@ public class VoucherService {
     @Transactional
     public VoucherResponse create(CreateVoucherRequest req, String userId, String idempotencyKey) {
         // 0. 이미 처리한 키면 검증 없이 첫 응답 반환 — 그 사이 계정이 비활성화돼도 결과가 같아야 한다
-        String requestHash = null;
-        if (idempotencyKey != null) {
-            if (idempotencyKey.isBlank() || idempotencyKey.length() > MAX_IDEMPOTENCY_KEY_LENGTH) {
-                throw new InvalidIdempotencyKeyException(MAX_IDEMPOTENCY_KEY_LENGTH);
-            }
-            requestHash = hash(req);
-            Optional<VoucherResponse> first = replay(idempotencyKey, requestHash);
-            if (first.isPresent()) {
-                return first.get();
-            }
+        Optional<VoucherResponse> first = findFirstResponse(req, idempotencyKey);
+        if (first.isPresent()) {
+            return first.get();
         }
+        String requestHash = idempotencyKey != null ? hash(req) : null;
 
         // 1. 균형 사전 검증
         long debit = sumBySide(req.entries(), EntrySide.DEBIT);
@@ -87,6 +81,18 @@ public class VoucherService {
         entryRepo.insertAll(voucherId, rows);
 
         return new VoucherResponse(voucherId, voucherNo, req.voucherDate(), debit, credit);
+    }
+
+    // 이 키로 이미 만든 전표의 응답. 키가 없거나 처음 보는 키면 empty, 다른 본문에 쓴 키면 422.
+    @Transactional(readOnly = true)
+    public Optional<VoucherResponse> findFirstResponse(CreateVoucherRequest req, String idempotencyKey) {
+        if (idempotencyKey == null) {
+            return Optional.empty();
+        }
+        if (idempotencyKey.isBlank() || idempotencyKey.length() > MAX_IDEMPOTENCY_KEY_LENGTH) {
+            throw new InvalidIdempotencyKeyException(MAX_IDEMPOTENCY_KEY_LENGTH);
+        }
+        return replay(idempotencyKey, hash(req));
     }
 
     // F4 역분개:

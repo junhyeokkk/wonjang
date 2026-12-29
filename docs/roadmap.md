@@ -64,7 +64,7 @@ AC 번호의 정본은 Notion「02 요구사항(AC)」.
 - `POST /api/transfers/internal` — `transferDate`, `fromAccountCode`, `toAccountCode`, `amount`, `description`(선택)
 - 응답과 `Idempotency-Key` 규칙은 `POST /api/vouchers` 와 같다
 - 같은 계좌이거나 자산(ASSET) 계정이 아니면 422 `INVALID_TRANSFER_ACCOUNT`
-- 계정 락 없음, 잔액 부족은 검사하지 않음 ([ADR-003](adr/003-concurrency-lock-strategy.md))
+- 출금 계좌 잔액이 모자라면 422 `INSUFFICIENT_BALANCE`. 출금 계정 행만 락 ([ADR-003](adr/003-concurrency-lock-strategy.md))
 
 ---
 

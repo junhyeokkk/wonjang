@@ -27,7 +27,7 @@ import java.util.function.IntFunction;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
-// ADR-003 검증: 락 없이 같은 계정에 동시에 써도 금액이 어긋나지 않는다. 테스트 전략(Notion 06)대로 10회 반복.
+// ADR-003 검증: 같은 계정에 동시에 써도 금액이 어긋나지 않고, 동시 출금이 잔액을 넘지 못한다. 테스트 전략(Notion 06)대로 10회 반복.
 @SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT)
 @ActiveProfiles("test")
 class ConcurrentPostingTest {
@@ -61,7 +61,7 @@ class ConcurrentPostingTest {
 
         assertThat(statuses).hasSize(THREADS).containsOnly(HttpStatus.CREATED);
         assertThat(balance(accountA)).isEqualTo(OPENING + sum(0, 1));
-        assertLedgerIntact();
+        assertLedgerIntact(THREADS);
     }
 
     // 짝수 번째는 A→B, 홀수 번째는 B→A. 방향을 섞어야 계정 락을 엇갈려 잡는 교착도 드러난다.
@@ -77,11 +77,37 @@ class ConcurrentPostingTest {
         assertThat(balance(accountA)).isEqualTo(OPENING - netAtoB);
         assertThat(balance(accountB)).isEqualTo(OPENING + netAtoB);
         assertThat(balance(accountA) + balance(accountB)).isEqualTo(2 * OPENING);
-        assertLedgerIntact();
+        assertLedgerIntact(THREADS);
     }
 
-    private void assertLedgerIntact() {
-        int expectedVouchers = THREADS + 2;
+    // 잔액은 50건 치뿐인데 100건이 동시에 출금한다. 락이 없으면 50건 넘게 통과해 잔액이 음수가 된다.
+    @RepeatedTest(10)
+    @DisplayName("동시 출금 100건 — 잔액만큼 50건만 성공, 나머지는 422")
+    void transfer_concurrentWithdrawals_neverOverdraw() throws Exception {
+        long amount = OPENING / 50;
+        List<HttpStatusCode> statuses = runConcurrently(i ->
+                post("/api/transfers/internal", transfer("1101", "1102", amount)));
+
+        assertThat(statuses).filteredOn(s -> s.equals(HttpStatus.CREATED)).hasSize(50);
+        assertThat(statuses).filteredOn(s -> s.equals(HttpStatus.UNPROCESSABLE_ENTITY)).hasSize(50);
+        assertThat(balance(accountA)).isZero();
+        assertThat(balance(accountB)).isEqualTo(2 * OPENING);
+        assertLedgerIntact(50);
+    }
+
+    @RepeatedTest(10)
+    @DisplayName(AC.AC_22 + " — 잔액 전부를 같은 키로 동시 이체해도 전부 첫 응답")
+    void ac22_sameKeyConcurrentTransfers_createOneVoucher() throws Exception {
+        List<HttpStatusCode> statuses = runConcurrently(i ->
+                post("/api/transfers/internal", transfer("1101", "1102", OPENING), "transfer-1"));
+
+        assertThat(statuses).hasSize(THREADS).containsOnly(HttpStatus.CREATED);
+        assertThat(balance(accountA)).isZero();
+        assertLedgerIntact(1);
+    }
+
+    private void assertLedgerIntact(int postedVouchers) {
+        int expectedVouchers = postedVouchers + 2;
         assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM vouchers", Integer.class)).isEqualTo(expectedVouchers);
         assertThat(jdbc.queryForObject("SELECT COUNT(DISTINCT voucher_no) FROM vouchers", Integer.class))
                 .isEqualTo(expectedVouchers);
@@ -150,9 +176,16 @@ class ConcurrentPostingTest {
     }
 
     private HttpStatusCode post(String path, String body) {
+        return post(path, body, null);
+    }
+
+    private HttpStatusCode post(String path, String body, String idempotencyKey) {
         HttpHeaders headers = new HttpHeaders();
         headers.set("X-User-Id", "test-user");
         headers.setContentType(MediaType.APPLICATION_JSON);
+        if (idempotencyKey != null) {
+            headers.set("Idempotency-Key", idempotencyKey);
+        }
         return restTemplate.exchange(path, HttpMethod.POST, new HttpEntity<>(body, headers), String.class)
                 .getStatusCode();
     }

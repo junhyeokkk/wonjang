@@ -33,6 +33,7 @@ class InternalTransferApiTest {
         accountRepository.save(new Account("1101", "국민은행", AccountType.ASSET));
         accountRepository.save(new Account("1102", "신한은행", AccountType.ASSET));
         accountRepository.save(new Account("4001", "매출", AccountType.REVENUE));
+        deposit("1101", 100_000, "2026-12-01");     // 전표 1건. 아래 count 는 이 뒤에 늘어난 것만 센다
     }
 
     @Test
@@ -45,10 +46,11 @@ class InternalTransferApiTest {
         assertThat(res.getBody().debitTotal()).isEqualTo(30_000L);
         assertThat(res.getBody().creditTotal()).isEqualTo(30_000L);
 
-        assertThat(count("vouchers")).isEqualTo(1);
+        assertThat(transferCount()).isEqualTo(1);
         List<String> entries = jdbc.query("""
                 SELECT a.code, e.side, e.amount, e.voucher_id
                 FROM entries e JOIN accounts a ON a.id = e.account_id
+                WHERE e.voucher_id > 1
                 ORDER BY a.code
                 """, (rs, i) -> rs.getString("code") + " " + rs.getString("side") + " "
                 + rs.getLong("amount") + " " + rs.getLong("voucher_id"));
@@ -56,7 +58,7 @@ class InternalTransferApiTest {
         assertThat(entries).containsExactly(
                 "1101 CREDIT 30000 " + voucherId,
                 "1102 DEBIT 30000 " + voucherId);
-        assertThat(jdbc.queryForObject("SELECT created_by FROM vouchers", String.class)).isEqualTo("test-user");
+        assertThat(jdbc.queryForObject("SELECT created_by FROM vouchers WHERE id = ?", String.class, voucherId)).isEqualTo("test-user");
     }
 
     @Test
@@ -102,7 +104,52 @@ class InternalTransferApiTest {
 
         assertThat(second.getStatusCode()).isEqualTo(HttpStatus.CREATED);
         assertThat(second.getBody()).isEqualTo(first.getBody());
-        assertThat(count("vouchers")).isEqualTo(1);
+        assertThat(transferCount()).isEqualTo(1);
+    }
+
+    @Test
+    @DisplayName(AC.AC_22 + " — 첫 이체로 잔액이 바닥나도 재전송은 첫 응답")
+    void ac22_transferRetryAfterBalanceDrained_returnsFirstResponse() {
+        ResponseEntity<String> first = post("transfer-1", body("1101", "1102", "100000"), String.class);
+        ResponseEntity<String> second = post("transfer-1", body("1101", "1102", "100000"), String.class);
+
+        assertThat(first.getStatusCode()).isEqualTo(HttpStatus.CREATED);
+        assertThat(second.getStatusCode()).isEqualTo(HttpStatus.CREATED);
+        assertThat(second.getBody()).isEqualTo(first.getBody());
+        assertThat(transferCount()).isEqualTo(1);
+    }
+
+    @Test
+    @DisplayName("잔액보다 1원이라도 많으면 422, 잔액 전부는 이체된다")
+    void transfer_insufficientBalance_rejectedWith422() {
+        assertRejected(body("1101", "1102", "100001"), HttpStatus.UNPROCESSABLE_ENTITY, "INSUFFICIENT_BALANCE");
+        assertRejected(body("1102", "1101", "1"), HttpStatus.UNPROCESSABLE_ENTITY, "INSUFFICIENT_BALANCE");
+
+        assertThat(post(null, body("1101", "1102", "100000"), String.class).getStatusCode())
+                .isEqualTo(HttpStatus.CREATED);
+    }
+
+    @Test
+    @DisplayName("이체일 뒤에 들어올 돈은 잔액으로 치지 않는다")
+    void transfer_depositAfterTransferDate_notCounted() {
+        deposit("1102", 50_000, "2026-12-29");
+
+        ResponseEntity<String> res = post(null, body("1102", "1101", "50000"), String.class);
+
+        assertThat(res.getStatusCode()).isEqualTo(HttpStatus.UNPROCESSABLE_ENTITY);
+        assertThat(res.getBody()).contains("INSUFFICIENT_BALANCE").contains("\"availableBalance\":0");
+    }
+
+    @Test
+    @DisplayName("과거 날짜로 이체해도 그 뒤에 이미 쓴 돈은 다시 못 쓴다")
+    void transfer_backdated_cannotSpendMoneyAlreadySpentLater() {
+        post(null, body("1101", "1102", "80000"), String.class);    // 12-28 이체 뒤 잔액 20,000
+
+        ResponseEntity<String> res = post(null,
+                body("1101", "1102", "20001").replace("2026-12-28", "2026-12-10"), String.class);
+
+        assertThat(res.getStatusCode()).isEqualTo(HttpStatus.UNPROCESSABLE_ENTITY);
+        assertThat(res.getBody()).contains("INSUFFICIENT_BALANCE").contains("\"availableBalance\":20000");
     }
 
     @Test
@@ -114,15 +161,15 @@ class InternalTransferApiTest {
 
         assertThat(res.getStatusCode()).isEqualTo(HttpStatus.UNPROCESSABLE_ENTITY);
         assertThat(res.getBody()).contains("IDEMPOTENCY_CONFLICT");
-        assertThat(count("vouchers")).isEqualTo(1);
+        assertThat(transferCount()).isEqualTo(1);
     }
 
     private void assertRejected(String body, HttpStatus status, String code) {
         ResponseEntity<String> res = post(null, body, String.class);
         assertThat(res.getStatusCode()).isEqualTo(status);
         assertThat(res.getBody()).contains(code);
-        assertThat(count("vouchers")).isZero();
-        assertThat(count("entries")).isZero();
+        assertThat(transferCount()).isZero();
+        assertThat(count("entries")).isEqualTo(2);      // 처음 입금 전표의 분개뿐
     }
 
     private static String body(String from, String to, String amount) {
@@ -140,6 +187,24 @@ class InternalTransferApiTest {
         }
         return restTemplate.exchange(
                 "/api/transfers/internal", HttpMethod.POST, new HttpEntity<>(body, headers), type);
+    }
+
+    // 매출 입금 전표로 계좌 잔액을 만든다
+    private void deposit(String code, long amount, String date) {
+        HttpHeaders headers = new HttpHeaders();
+        headers.set("X-User-Id", "test-user");
+        headers.setContentType(MediaType.APPLICATION_JSON);
+        String body = """
+                {"voucherDate":"%s","entries":[
+                  {"accountCode":"%s","side":"DEBIT","amount":%d},
+                  {"accountCode":"4001","side":"CREDIT","amount":%d}]}
+                """.formatted(date, code, amount, amount);
+        assertThat(restTemplate.exchange("/api/vouchers", HttpMethod.POST, new HttpEntity<>(body, headers),
+                String.class).getStatusCode()).isEqualTo(HttpStatus.CREATED);
+    }
+
+    private int transferCount() {
+        return count("vouchers") - 1;
     }
 
     private int count(String table) {
