@@ -27,6 +27,7 @@ AC 번호의 정본은 Notion「02 요구사항(AC)」.
 - `GET /api/accounts` — 전체 목록
 - `PATCH /api/accounts/{id}/deactivate` — 비활성화 (삭제 금지, append-only)
 - 등록·비활성화 모두 `X-User-Id` 필수. 요청자와 시각을 `accounts` 에 남긴다 (AC-26)
+- 모든 쓰기 API 공통: `X-User-Id` 가 비었거나 50자를 넘으면 400 `INVALID_PARAMETER`
 
 ### F2 — 전표 입력 (Voucher Posting)
 하나의 거래 = 전표(헤더) + 분개(2줄 이상). **차변 합 = 대변 합** 불변식.
