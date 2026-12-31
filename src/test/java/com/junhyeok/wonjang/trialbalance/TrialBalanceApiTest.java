@@ -68,6 +68,29 @@ class TrialBalanceApiTest {
         assertThat(sales.accountType()).isEqualTo("REVENUE");
     }
 
+    @Test
+    @DisplayName(AC.AC_17 + " — 기준일 뒤에만 분개가 있는 계정도 0 으로 나온다")
+    void ac17_accountWithOnlyLaterEntries_isListedWithZero() {
+        // 분개가 아예 없는 계정
+        accountRepository.save(new Account("5001", "임차료", AccountType.EXPENSE, "test-user"));
+        // 기준일 뒤에만 분개가 있는 계정
+        accountRepository.save(new Account("4002", "이자수익", AccountType.REVENUE, "test-user"));
+        createVoucher(LocalDate.of(2026, 10, 23), "4001", 10_000L);
+        createVoucher(LocalDate.of(2026, 10, 24), "4002", 3_000L);
+
+        TrialBalanceResponse body = get("2026-10-23").getBody();
+
+        // 1101 은 기준일 전후에 모두 분개가 있다. 24일의 3,000 은 합계에 섞이면 안 된다.
+        assertThat(body.rows()).containsExactly(
+                new TrialBalanceResponse.Row("1101", "현금", "ASSET", 10_000L, 0L, 10_000L),
+                new TrialBalanceResponse.Row("4001", "매출", "REVENUE", 0L, 10_000L, 10_000L),
+                new TrialBalanceResponse.Row("4002", "이자수익", "REVENUE", 0L, 0L, 0L),
+                new TrialBalanceResponse.Row("5001", "임차료", "EXPENSE", 0L, 0L, 0L));
+        assertThat(body.debitGrandTotal()).isEqualTo(10_000L);
+        assertThat(body.creditGrandTotal()).isEqualTo(10_000L);
+        assertThat(body.balanced()).isTrue();
+    }
+
     // AC-18: 정상 경로에서는 항상 balanced=true. 일부러 깨뜨렸을 때 신호가 뜨는지만 본다.
     @Test
     @DisplayName(AC.AC_18)
@@ -88,11 +111,15 @@ class TrialBalanceApiTest {
     }
 
     private void createVoucher(LocalDate date, long amount) {
+        createVoucher(date, "4001", amount);
+    }
+
+    private void createVoucher(LocalDate date, String creditAccountCode, long amount) {
         CreateVoucherRequest req = new CreateVoucherRequest(
                 date, "test",
                 List.of(
                         new EntryLine("1101", EntrySide.DEBIT,  amount),
-                        new EntryLine("4001", EntrySide.CREDIT, amount)
+                        new EntryLine(creditAccountCode, EntrySide.CREDIT, amount)
                 )
         );
         HttpHeaders headers = new HttpHeaders();
