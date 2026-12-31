@@ -46,9 +46,9 @@ class ConcurrentPostingTest {
     @BeforeEach
     void setUp() {
         jdbc.execute("TRUNCATE entries, vouchers, accounts RESTART IDENTITY CASCADE");
-        accountA = accountRepository.save(new Account("1101", "국민은행", AccountType.ASSET)).getId();
-        accountB = accountRepository.save(new Account("1102", "신한은행", AccountType.ASSET)).getId();
-        accountRepository.save(new Account("3001", "자본금", AccountType.EQUITY));
+        accountA = accountRepository.save(new Account("1101", "국민은행", AccountType.ASSET, "test-user")).getId();
+        accountB = accountRepository.save(new Account("1102", "신한은행", AccountType.ASSET, "test-user")).getId();
+        accountRepository.save(new Account("3001", "자본금", AccountType.EQUITY, "test-user"));
         assertThat(post("/api/vouchers", voucher("1101", "3001", OPENING))).isEqualTo(HttpStatus.CREATED);
         assertThat(post("/api/vouchers", voucher("1102", "3001", OPENING))).isEqualTo(HttpStatus.CREATED);
     }

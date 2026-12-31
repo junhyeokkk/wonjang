@@ -21,7 +21,7 @@ public class AccountService {
 
     // AC-01, AC-02: 계정 등록
     @Transactional
-    public AccountResponse createAccount(CreateAccountRequest request) {
+    public AccountResponse createAccount(CreateAccountRequest request, String userId) {
 
         // code 중복 검사
         if(accountRepository.existsByCode(request.code())) {
@@ -29,7 +29,7 @@ public class AccountService {
         }
 
          Account saved = accountRepository.save(
-                 new Account(request.code(), request.name(), request.type())
+                 new Account(request.code(), request.name(), request.type(), userId)
         );
 
         return AccountResponse.from(saved);
@@ -46,11 +46,11 @@ public class AccountService {
 
     // AC-03: 비활성화
     @Transactional
-    public AccountResponse deactivateAccount(Long id) {
+    public AccountResponse deactivateAccount(Long id, String userId) {
 
         Account account = accountRepository.findById(id).orElseThrow(() -> new AccountNotFoundException(id));
 
-        account.deactivate(); // 비활성화
+        account.deactivate(userId); // 비활성화
 
         return AccountResponse.from(account);
     }

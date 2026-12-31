@@ -30,9 +30,9 @@ class InternalTransferApiTest {
     @BeforeEach
     void setUp() {
         jdbc.execute("TRUNCATE entries, vouchers, accounts RESTART IDENTITY CASCADE");
-        accountRepository.save(new Account("1101", "국민은행", AccountType.ASSET));
-        accountRepository.save(new Account("1102", "신한은행", AccountType.ASSET));
-        accountRepository.save(new Account("4001", "매출", AccountType.REVENUE));
+        accountRepository.save(new Account("1101", "국민은행", AccountType.ASSET, "test-user"));
+        accountRepository.save(new Account("1102", "신한은행", AccountType.ASSET, "test-user"));
+        accountRepository.save(new Account("4001", "매출", AccountType.REVENUE, "test-user"));
         deposit("1101", 100_000, "2026-12-01");     // 전표 1건. 아래 count 는 이 뒤에 늘어난 것만 센다
     }
 

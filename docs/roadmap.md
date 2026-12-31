@@ -26,9 +26,12 @@ AC 번호의 정본은 Notion「02 요구사항(AC)」.
 - `POST /api/accounts` — 생성 (코드 중복 → 409)
 - `GET /api/accounts` — 전체 목록
 - `PATCH /api/accounts/{id}/deactivate` — 비활성화 (삭제 금지, append-only)
+- 등록·비활성화 모두 `X-User-Id` 필수. 요청자와 시각을 `accounts` 에 남긴다 (AC-26)
+- 모든 쓰기 API 공통: `X-User-Id` 가 비었거나 50자를 넘으면 400 `INVALID_PARAMETER`
 
 ### F2 — 전표 입력 (Voucher Posting)
 하나의 거래 = 전표(헤더) + 분개(2줄 이상). **차변 합 = 대변 합** 불변식.
+- `GET /api/vouchers/{id}` — 전표 + 분개 목록. 없으면 404 `VOUCHER_NOT_FOUND`
 - 서비스 레벨 검증 + DB deferred trigger 양쪽에서 균형 강제 ([ADR-002](adr/002-balance-deferred-trigger.md))
 - 분개 INSERT는 `JdbcTemplate` (JPA save와 deferred trigger 타이밍 안 맞음 — CLAUDE.md 규칙)
 - 금액은 양의 정수(`long`), 방향은 `side`(DEBIT/CREDIT) ([ADR-005](adr/005-integer-amount.md))

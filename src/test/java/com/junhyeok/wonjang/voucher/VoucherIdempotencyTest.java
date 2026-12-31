@@ -38,8 +38,8 @@ class VoucherIdempotencyTest {
     @BeforeEach
     void setUp() {
         jdbc.execute("TRUNCATE entries, vouchers, accounts RESTART IDENTITY CASCADE");
-        accountRepository.save(new Account("1101", "현금", AccountType.ASSET));
-        accountRepository.save(new Account("4001", "매출", AccountType.REVENUE));
+        accountRepository.save(new Account("1101", "현금", AccountType.ASSET, "test-user"));
+        accountRepository.save(new Account("4001", "매출", AccountType.REVENUE, "test-user"));
     }
 
     @Test

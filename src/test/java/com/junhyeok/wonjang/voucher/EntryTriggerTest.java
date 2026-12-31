@@ -41,8 +41,8 @@ class EntryTriggerTest {
         tx = new TransactionTemplate(txManager);
         jdbc.execute("TRUNCATE entries, vouchers, accounts RESTART IDENTITY CASCADE");
 
-        Account cash = accountRepository.save(new Account("1101", "현금", AccountType.ASSET));
-        Account sales = accountRepository.save(new Account("4001", "매출", AccountType.REVENUE));
+        Account cash = accountRepository.save(new Account("1101", "현금", AccountType.ASSET, "test-user"));
+        Account sales = accountRepository.save(new Account("4001", "매출", AccountType.REVENUE, "test-user"));
         cashAccountId = cash.getId();
         salesAccountId = sales.getId();
     }

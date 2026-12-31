@@ -25,6 +25,12 @@ public class VoucherController {
         return voucherService.create(request, userId, idempotencyKey);
     }
 
+    // F2 전표 조회 (분개 포함). 없으면 404 VOUCHER_NOT_FOUND.
+    @GetMapping("/{id}")
+    public VoucherDetailResponse getVoucher(@PathVariable Long id) {
+        return voucherService.getVoucher(id);
+    }
+
     // F4 역분개. body 는 선택 — 둘 다 null 가능 (reverseDate=오늘, description 자동).
     @PostMapping("/{id}/reverse")
     @ResponseStatus(HttpStatus.CREATED)

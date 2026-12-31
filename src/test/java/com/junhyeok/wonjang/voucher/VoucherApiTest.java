@@ -7,7 +7,9 @@ import com.junhyeok.wonjang.account.domain.AccountType;
 import com.junhyeok.wonjang.voucher.application.CreateVoucherRequest;
 import com.junhyeok.wonjang.voucher.application.EntryLine;
 import com.junhyeok.wonjang.voucher.application.ReverseVoucherRequest;
+import com.junhyeok.wonjang.voucher.application.VoucherDetailResponse;
 import com.junhyeok.wonjang.voucher.application.VoucherResponse;
+import com.junhyeok.wonjang.voucher.domain.EntryJdbcRepository.EntryDetail;
 import com.junhyeok.wonjang.voucher.domain.EntrySide;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
@@ -41,8 +43,8 @@ class VoucherApiTest {
         jdbc.execute("TRUNCATE entries, vouchers, accounts RESTART IDENTITY CASCADE");
 
         // 테스트용 Account 2개 저장
-        Account cash  = accountRepository.save(new Account("1101", "현금", AccountType.ASSET));
-        Account sales = accountRepository.save(new Account("4001", "매출", AccountType.REVENUE));
+        Account cash  = accountRepository.save(new Account("1101", "현금", AccountType.ASSET, "test-user"));
+        Account sales = accountRepository.save(new Account("4001", "매출", AccountType.REVENUE, "test-user"));
         cashAccountId = cash.getId();
         salesAccountId = sales.getId();
     }
@@ -125,7 +127,7 @@ class VoucherApiTest {
     @DisplayName(AC.AC_09)
     void ac09_inactiveAccount_rejectedWith422() {
         Account cash = accountRepository.findById(cashAccountId).orElseThrow();
-        cash.deactivate();
+        cash.deactivate("test-user");
         accountRepository.save(cash);
 
         CreateVoucherRequest req = new CreateVoucherRequest(
@@ -172,6 +174,56 @@ class VoucherApiTest {
 
         ResponseEntity<String> res = postRaw(req);
         assertThat(res.getStatusCode()).isEqualTo(HttpStatus.UNPROCESSABLE_ENTITY);
+    }
+
+    // --- 전표 조회 (AC 번호 없음, Notion 04 API 명세) ---
+
+    @Test
+    @DisplayName("getVoucher_returnsHeaderAndEntriesInOrder")
+    void getVoucher_returnsHeaderAndEntriesInOrder() {
+        VoucherResponse created = post(validRequest()).getBody();
+
+        ResponseEntity<VoucherDetailResponse> res = restTemplate.getForEntity(
+                "/api/vouchers/{id}", VoucherDetailResponse.class, created.id());
+
+        assertThat(res.getStatusCode()).isEqualTo(HttpStatus.OK);
+        VoucherDetailResponse v = res.getBody();
+        assertThat(v.id()).isEqualTo(created.id());
+        assertThat(v.voucherNo()).isEqualTo(created.voucherNo());
+        assertThat(v.voucherDate()).isEqualTo(LocalDate.of(2026, 10, 23));
+        assertThat(v.description()).isEqualTo("현금 매출");
+        assertThat(v.reversesVoucherId()).isNull();
+        assertThat(v.createdBy()).isEqualTo("test-user");
+        assertThat(v.createdAt()).isNotNull();
+        assertThat(v.debitTotal()).isEqualTo(10_000L);
+        assertThat(v.creditTotal()).isEqualTo(10_000L);
+        assertThat(v.entries()).containsExactly(
+                new EntryDetail((short) 1, "1101", "현금", EntrySide.DEBIT, 10_000L),
+                new EntryDetail((short) 2, "4001", "매출", EntrySide.CREDIT, 10_000L));
+    }
+
+    @Test
+    @DisplayName("getVoucher_reversal_pointsToOriginal")
+    void getVoucher_reversal_pointsToOriginal() {
+        VoucherResponse original = post(validRequest()).getBody();
+        VoucherResponse reversal = postReverse(original.id(), null).getBody();
+
+        VoucherDetailResponse v = restTemplate.getForObject(
+                "/api/vouchers/{id}", VoucherDetailResponse.class, reversal.id());
+
+        assertThat(v.reversesVoucherId()).isEqualTo(original.id());
+        assertThat(v.voucherNo()).isEqualTo(reversal.voucherNo());
+        assertThat(v.entries()).extracting(EntryDetail::side)
+                .containsExactly(EntrySide.CREDIT, EntrySide.DEBIT);
+    }
+
+    @Test
+    @DisplayName("getVoucher_unknownId_respondsWith404")
+    void getVoucher_unknownId_respondsWith404() {
+        ResponseEntity<String> res = restTemplate.getForEntity("/api/vouchers/{id}", String.class, 999_999);
+
+        assertThat(res.getStatusCode()).isEqualTo(HttpStatus.NOT_FOUND);
+        assertThat(res.getBody()).contains("VOUCHER_NOT_FOUND");
     }
 
     // --- F4 역분개 ---

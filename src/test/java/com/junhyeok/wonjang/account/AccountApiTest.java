@@ -14,6 +14,8 @@ import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.test.web.client.TestRestTemplate;
 import org.springframework.http.*;
 import org.springframework.test.context.ActiveProfiles;
+
+import java.time.OffsetDateTime;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.springframework.http.HttpMethod.PATCH;
 
@@ -41,7 +43,7 @@ class AccountApiTest {
         CreateAccountRequest request = new CreateAccountRequest("1101", "현금", AccountType.ASSET);
 
         ResponseEntity<AccountResponse> response =
-                restTemplate.postForEntity("/api/accounts", request, AccountResponse.class);
+                restTemplate.postForEntity("/api/accounts", withUser(request), AccountResponse.class);
 
         assertThat(response.getStatusCode()).isEqualTo(HttpStatus.CREATED);
         assertThat(response.getBody().code()).isEqualTo("1101");
@@ -52,11 +54,11 @@ class AccountApiTest {
     void ac02_duplicateCode_rejectedWith409() {
 
         // 같은 코드 선점 → 중복 상황 만들기
-        accountRepository.save(new Account("1101", "현금", AccountType.ASSET));
+        accountRepository.save(new Account("1101", "현금", AccountType.ASSET, "test-user"));
 
         CreateAccountRequest request = new CreateAccountRequest("1101", "현금", AccountType.ASSET);
         ResponseEntity<Void> response =
-                restTemplate.postForEntity("/api/accounts", request, Void.class);
+                restTemplate.postForEntity("/api/accounts", withUser(request), Void.class);
 
         assertThat(response.getStatusCode()).isEqualTo(HttpStatus.CONFLICT);
     }
@@ -65,12 +67,12 @@ class AccountApiTest {
     @DisplayName(AC.AC_03)
     void ac03_deactivate_setsActiveFalse() {
 
-        Account saved = accountRepository.save(new Account("1101", "현금", AccountType.ASSET));
+        Account saved = accountRepository.save(new Account("1101", "현금", AccountType.ASSET, "test-user"));
 
         ResponseEntity<AccountResponse> response = restTemplate.exchange(
                 "/api/accounts/{id}/deactivate",
                 PATCH,
-                null,
+                withUser(null),
                 AccountResponse.class,
                 saved.getId()
         );
@@ -87,8 +89,72 @@ class AccountApiTest {
         CreateAccountRequest request = new CreateAccountRequest("", "현금", AccountType.ASSET);
 
         ResponseEntity<Void> response =
-                restTemplate.postForEntity("/api/accounts", request, Void.class);
+                restTemplate.postForEntity("/api/accounts", withUser(request), Void.class);
 
         assertThat(response.getStatusCode()).isEqualTo(HttpStatus.UNPROCESSABLE_ENTITY);
+    }
+
+    @Test
+    @DisplayName(AC.AC_26 + " — 계정 등록")
+    void ac26_createAccount_recordsUserAndTime() {
+        CreateAccountRequest request = new CreateAccountRequest("1101", "현금", AccountType.ASSET);
+
+        restTemplate.postForEntity("/api/accounts", withUser(request), AccountResponse.class);
+
+        Account saved = accountRepository.findByCode("1101").orElseThrow();
+        assertThat(saved.getCreatedBy()).isEqualTo("test-user");
+        assertThat(saved.getCreatedAt()).isNotNull();
+        assertThat(saved.getDeactivatedBy()).isNull();
+    }
+
+    @Test
+    @DisplayName(AC.AC_26 + " — 계정 비활성화. 다시 비활성화해도 첫 기록 유지")
+    void ac26_deactivateAccount_recordsFirstUserAndTime() {
+        Long id = accountRepository.save(new Account("1101", "현금", AccountType.ASSET, "creator")).getId();
+
+        deactivateAs(id, "first-user");
+        Account first = accountRepository.findById(id).orElseThrow();
+        OffsetDateTime firstAt = first.getDeactivatedAt();
+        assertThat(first.getCreatedBy()).isEqualTo("creator");
+        assertThat(first.getDeactivatedBy()).isEqualTo("first-user");
+        assertThat(firstAt).isNotNull();
+
+        assertThat(deactivateAs(id, "second-user").getStatusCode()).isEqualTo(HttpStatus.OK);
+        Account second = accountRepository.findById(id).orElseThrow();
+        assertThat(second.getDeactivatedBy()).isEqualTo("first-user");
+        assertThat(second.getDeactivatedAt()).isEqualTo(firstAt);
+    }
+
+    @Test
+    @DisplayName(AC.AC_26 + " — 헤더 없으면 400, 아무것도 안 바뀜")
+    void ac26_missingUserId_rejectedWith400() {
+        Long id = accountRepository.save(new Account("1101", "현금", AccountType.ASSET, "test-user")).getId();
+
+        ResponseEntity<String> create = restTemplate.postForEntity("/api/accounts",
+                new CreateAccountRequest("1102", "예금", AccountType.ASSET), String.class);
+        ResponseEntity<String> deactivate = restTemplate.exchange(
+                "/api/accounts/{id}/deactivate", PATCH, null, String.class, id);
+
+        assertThat(create.getStatusCode()).isEqualTo(HttpStatus.BAD_REQUEST);
+        assertThat(create.getBody()).contains("MISSING_HEADER");
+        assertThat(deactivate.getStatusCode()).isEqualTo(HttpStatus.BAD_REQUEST);
+        assertThat(deactivate.getBody()).contains("MISSING_HEADER");
+        assertThat(accountRepository.existsByCode("1102")).isFalse();
+        assertThat(accountRepository.findById(id).orElseThrow().isActive()).isTrue();
+    }
+
+    private ResponseEntity<AccountResponse> deactivateAs(Long id, String userId) {
+        return restTemplate.exchange("/api/accounts/{id}/deactivate", PATCH,
+                withUser(null, userId), AccountResponse.class, id);
+    }
+
+    private static HttpEntity<Object> withUser(Object body) {
+        return withUser(body, "test-user");
+    }
+
+    private static HttpEntity<Object> withUser(Object body, String userId) {
+        HttpHeaders headers = new HttpHeaders();
+        headers.set("X-User-Id", userId);
+        return new HttpEntity<>(body, headers);
     }
 }
