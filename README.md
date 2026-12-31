@@ -50,7 +50,7 @@ Swagger UI: http://localhost:3000/swagger-ui.html
 
 ## 측정 (목표)
 
-- 10만 분개 기준 잔액 조회 — 스냅샷 도입 전 N ms → 후 M ms (5주차 기록)
+- 10만 분개 기준 잔액 조회 — 마감 전 15.8 ms → 월말 마감 12회 후 6.5 ms (HTTP 포함 평균, [ADR-004](docs/adr/004-balance-snapshot.md))
 - 동시 내부이체 100건 — 차대변·잔액 합 유지 (4주차)
 - 일마감 배치 대사 — 조작된 불일치 N건 검출 (6주차)
 

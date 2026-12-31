@@ -14,7 +14,7 @@ AC 번호의 정본은 Notion「02 요구사항(AC)」.
 | 2 | **F2 전표 입력** (서비스 + DB 균형 검증) | 04~09 | **진행 중** |
 | 3 | **F3 원장·잔액** · **F4 역분개** · **F5 시산표** (MVP) | 10~18 | 예정 |
 | 4 | 동시성 테스트 · **F7 멱등성 키** | 22~24 | 예정 |
-| 5 | **F6 일마감 스냅샷** · 성능 측정 | 19~21 | 예정 |
+| 5 | **F6 일마감 스냅샷** · 성능 측정 | 19~21, 28 | 완료 |
 | 6 | README · ADR 확정 · 완료 기준 체크 | — | 예정 |
 
 ---
@@ -55,7 +55,10 @@ AC 번호의 정본은 Notion「02 요구사항(AC)」.
 
 ### F6 — 일마감 (Daily Closing)
 기준일까지 계정별 누적 합계를 스냅샷으로 확정 + 그 이전 날짜 입력 잠금.
-- `POST /api/closings` — 일마감 실행
+- `POST /api/closings` — `closingDate` 당일까지 마감. 응답 201 `closedThrough`, `accountCount`
+- 이미 마감된 날짜(이하)는 409 `ALREADY_CLOSED`, 미래 날짜는 422 `INVALID_CLOSING_DATE`. 되돌리는 API는 없다
+- 마감일 이하 날짜의 전표 입력·이체·역분개는 422 `PERIOD_CLOSED`. 원본이 마감 기간이어도 역분개 일자가 마감 뒤면 된다 (AC-28)
+- 잔액·기초 잔액·출금 한도는 가장 가까운 스냅샷 + 이후 분개로 계산
 - `balance_snapshots` 테이블에 저장. entries에서 언제든 재생성 가능한 캐시 ([ADR-004](adr/004-balance-snapshot.md))
 
 ### F7 — 멱등성 키 (Idempotency Key)

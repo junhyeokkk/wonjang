@@ -5,6 +5,7 @@ import com.junhyeok.wonjang.AC;
 import com.junhyeok.wonjang.account.domain.Account;
 import com.junhyeok.wonjang.account.domain.AccountRepository;
 import com.junhyeok.wonjang.account.domain.AccountType;
+import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
@@ -35,6 +36,9 @@ class UserIdHeaderApiTest {
     private static final String TRANSFER = """
             {"transferDate":"2026-10-23","fromAccountCode":"1101","toAccountCode":"1103","amount":1000}
             """;
+    private static final String CLOSING = """
+            {"closingDate":"2026-10-23"}
+            """;
 
     @Autowired private TestRestTemplate restTemplate;
     @Autowired private AccountRepository accountRepository;
@@ -50,6 +54,13 @@ class UserIdHeaderApiTest {
         assertThat(send("POST", "/api/vouchers", "test-user").getStatusCode()).isEqualTo(HttpStatus.CREATED);
     }
 
+    // 마감이 남으면 다른 테스트의 전표가 PERIOD_CLOSED 로 거부된다
+    @AfterEach
+    void reopen() {
+        jdbc.execute("TRUNCATE closings");
+        jdbc.update("UPDATE ledger_state SET closed_through = NULL");
+    }
+
     @ParameterizedTest(name = "{0} {1}")
     @DisplayName(AC.AC_26 + " — 빈 값과 51자는 400, 50자는 통과")
     @CsvSource({
@@ -57,7 +68,8 @@ class UserIdHeaderApiTest {
             "PATCH, /api/accounts/1/deactivate",
             "POST,  /api/vouchers",
             "POST,  /api/vouchers/1/reverse",
-            "POST,  /api/transfers/internal"
+            "POST,  /api/transfers/internal",
+            "POST,  /api/closings"
     })
     void ac26_invalidUserId_rejectedWith400_onEveryWriteApi(String method, String url) {
         assertRejected(send(method, url, ""));
@@ -87,6 +99,7 @@ class UserIdHeaderApiTest {
             case "/api/accounts" -> method.equals("POST") ? ACCOUNT : null;
             case "/api/vouchers" -> VOUCHER;
             case "/api/transfers/internal" -> TRANSFER;
+            case "/api/closings" -> CLOSING;
             default -> null;
         };
         HttpHeaders headers = new HttpHeaders();
