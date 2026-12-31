@@ -6,7 +6,8 @@ import org.springframework.stereotype.Repository;
 import java.time.LocalDate;
 import java.util.List;
 
-// asOf 기준 전 계정의 차변합·대변합. 분개 없는 계정도 (0,0) 으로 나오게 LEFT JOIN.
+// asOf 기준 전 계정의 차변합·대변합. asOf 까지 분개가 없는 계정도 (0,0) 으로 나온다.
+// 날짜 조건은 WHERE 가 아니라 조인 안에 둔다. WHERE 로 거르면 asOf 뒤에만 분개가 있는 계정이 통째로 빠진다.
 @Repository
 public class TrialBalanceJdbcRepository {
 
@@ -24,9 +25,10 @@ public class TrialBalanceJdbcRepository {
                        COALESCE(SUM(CASE WHEN e.side='DEBIT'  THEN e.amount ELSE 0 END), 0) AS debit_total,
                        COALESCE(SUM(CASE WHEN e.side='CREDIT' THEN e.amount ELSE 0 END), 0) AS credit_total
                 FROM accounts a
-                LEFT JOIN entries e ON e.account_id = a.id
-                LEFT JOIN vouchers v ON v.id = e.voucher_id
-                WHERE (CAST(? AS DATE) IS NULL OR v.voucher_date <= ? OR v.id IS NULL)
+                LEFT JOIN (entries e
+                           JOIN vouchers v ON v.id = e.voucher_id
+                                          AND (CAST(? AS DATE) IS NULL OR v.voucher_date <= ?))
+                       ON e.account_id = a.id
                 GROUP BY a.code, a.name, a.type
                 ORDER BY a.code
                 """;
